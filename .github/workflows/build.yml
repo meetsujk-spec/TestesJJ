@@ -1,0 +1,32 @@
+name: compile
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: Nome do app
+        required: false
+        default: App
+      build_command:
+        description: Comando de build
+        required: true
+        default: echo sem comando
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descompactar projeto
+        shell: bash
+        run: |
+          if [ -f upload/projeto.zip ]; then
+            rm -rf project
+            unzip -q -o upload/projeto.zip -d project
+          fi
+      - name: Compilar
+        shell: bash
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          BUILD_COMMAND: ${{ inputs.build_command }}
+        run: |
+          if [ -d project ]; then cd project; fi
+          eval "$BUILD_COMMAND"
