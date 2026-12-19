@@ -72,11 +72,22 @@ xcode_build_ios() {
     exit 6
   fi
 
+  local log="${RUNNER_TEMP:-/tmp}/xcodebuild.log" status=0
   echo "==> xcodebuild ${kind} ${container} -scheme ${scheme} -configuration ${CONFIG_DIR}"
+  set +e
   xcodebuild "$kind" "$container" -scheme "$scheme" -configuration "$CONFIG_DIR" -sdk iphoneos \
     -derivedDataPath "$derived" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-    build
+    build 2>&1 | tee "$log"
+  status=$?
+  set -e
+  if [[ "$status" -ne 0 ]]; then
+    # Repete os erros no fim do log, para ficarem visíveis sem rolar a tela inteira.
+    echo "===== Resumo dos erros do xcodebuild ====="
+    grep -E "error:" "$log" | sort -u | head -n 60 || true
+    echo "===== Fim do resumo ====="
+    exit "$status"
+  fi
 
   app="$(find "$derived/Build/Products/${CONFIG_DIR}-iphoneos" -maxdepth 1 -name '*.app' | head -n 1 || true)"
   package_ipa "$app"
