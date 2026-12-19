@@ -2,7 +2,7 @@
 # Universal BuildBox · adaptador de build (usado pelo workflow universal-build.yml, versão 0.3.0).
 #
 # Variáveis obrigatórias (definidas pelo workflow):
-#   ENGINE        flutter | godot | cmake | xcode
+#   ENGINE        flutter | godot | cmake | xcode | reactnative
 #   TARGET        ios | android | windows | linux
 #   BUILD_CONFIG  release | debug (padrão: release)
 #
@@ -93,6 +93,18 @@ xcode_build_ios() {
   package_ipa "$app"
 }
 
+# Instala as dependências JavaScript de um projeto React Native.
+rn_install_js() {
+  test -f package.json || { echo "package.json não encontrado na raiz do projeto."; exit 2; }
+  if [[ -f yarn.lock ]]; then
+    yarn install --frozen-lockfile
+  elif [[ -f package-lock.json ]]; then
+    npm ci
+  else
+    npm install
+  fi
+}
+
 case "${ENGINE}:${TARGET}" in
   flutter:android)
     flutter pub get
@@ -144,6 +156,27 @@ case "${ENGINE}:${TARGET}" in
   xcode:ios)
     container="$(find_xcode_container .)"
     [[ -n "$container" ]] || { echo "Nenhum .xcodeproj ou .xcworkspace encontrado na raiz do projeto."; exit 2; }
+    xcode_build_ios "$container" "${XCODE_SCHEME:-}"
+    ;;
+
+  reactnative:android)
+    rn_install_js
+    test -d android || { echo "Pasta android/ não encontrada. O projeto precisa ter a parte Android."; exit 2; }
+    chmod +x android/gradlew
+    if [[ "$BUILD_CONFIG" == "release" ]]; then GRADLE_TASK="assembleRelease"; else GRADLE_TASK="assembleDebug"; fi
+    (cd android && ./gradlew "$GRADLE_TASK" --no-daemon)
+    find android -path '*/build/outputs/apk/*' -name '*.apk' -exec cp {} build-output/ \;
+    ;;
+
+  reactnative:ios)
+    rn_install_js
+    test -d ios || { echo "Pasta ios/ não encontrada. O projeto precisa ter a parte iOS."; exit 2; }
+    (cd ios && pod install)
+    container="$(find ios -maxdepth 1 -name '*.xcworkspace' | head -n 1 || true)"
+    if [[ -z "$container" ]]; then
+      container="$(find ios -maxdepth 1 -name '*.xcodeproj' | head -n 1 || true)"
+    fi
+    [[ -n "$container" ]] || { echo "Nenhum workspace ou projeto Xcode em ios/."; exit 2; }
     xcode_build_ios "$container" "${XCODE_SCHEME:-}"
     ;;
 
