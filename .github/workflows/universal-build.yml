@@ -1,0 +1,155 @@
+# Universal BuildBox · workflow genérico (versão 0.3.0). Copie para o repositório do projeto.
+name: Universal Build
+
+run-name: "Universal Build · ${{ inputs.engine }} → ${{ inputs.target }} (${{ inputs.build_config }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Plataforma de destino
+        required: true
+        type: choice
+        options: [ios, android, windows, linux]
+      engine:
+        description: Motor do projeto
+        required: true
+        type: choice
+        options: [flutter, godot, cmake, xcode]
+      build_config:
+        description: Configuração de build
+        required: true
+        default: release
+        type: choice
+        options: [release, debug]
+      runner:
+        description: Máquina (vazio = automática)
+        required: false
+        default: ''
+        type: string
+      xcode_version:
+        description: Versão do Xcode (vazio = padrão da máquina)
+        required: false
+        default: ''
+        type: string
+      source_zip:
+        description: Caminho do .zip na branch (vazio = usar o projeto do repositório)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ inputs.engine }} → ${{ inputs.target }}
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (inputs.target == 'ios' && 'macos-15') || (inputs.target == 'windows' && 'windows-latest') || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      ENGINE: ${{ inputs.engine }}
+      TARGET: ${{ inputs.target }}
+      BUILD_CONFIG: ${{ inputs.build_config }}
+      GODOT_ANDROID_PRESET: ${{ vars.GODOT_ANDROID_PRESET }}
+      GODOT_IOS_PRESET: ${{ vars.GODOT_IOS_PRESET }}
+      GODOT_IOS_OUTPUT: ${{ vars.GODOT_IOS_OUTPUT }}
+      GODOT_WINDOWS_PRESET: ${{ vars.GODOT_WINDOWS_PRESET }}
+      GODOT_LINUX_PRESET: ${{ vars.GODOT_LINUX_PRESET }}
+      XCODE_SCHEME: ${{ vars.XCODE_SCHEME }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Guardar o adaptador de build
+        # Copiado para fora da pasta do projeto, para que um projeto com pasta scripts/ não o sobrescreva.
+        shell: bash
+        run: cp scripts/build-project.sh "$RUNNER_TEMP/universal-build.sh"
+
+      - name: Extrair projeto enviado
+        if: inputs.source_zip != ''
+        shell: bash
+        env:
+          SOURCE_ZIP: ${{ inputs.source_zip }}
+        run: |
+          set -euo pipefail
+          test -f "$SOURCE_ZIP" || { echo "Arquivo $SOURCE_ZIP não encontrado na branch."; exit 1; }
+          EXTRACT="$RUNNER_TEMP/extract"
+          rm -rf "$EXTRACT" && mkdir -p "$EXTRACT"
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$SOURCE_ZIP" -d "$EXTRACT"
+          else
+            7z x -y -o"$EXTRACT" "$SOURCE_ZIP" > /dev/null
+          fi
+          rm -rf "$EXTRACT/__MACOSX"
+          # Se o .zip tiver uma única pasta de topo (caso comum), usamos o conteúdo dela.
+          mapfile -t ENTRIES < <(find "$EXTRACT" -mindepth 1 -maxdepth 1 -print)
+          if (( ${#ENTRIES[@]} == 1 )) && [[ -d "${ENTRIES[0]}" ]]; then
+            SRC="${ENTRIES[0]}"
+          else
+            SRC="$EXTRACT"
+          fi
+          cp -R "$SRC"/. .
+          rm -f "$SOURCE_ZIP"
+          echo "Projeto extraído na raiz do workspace."
+
+      - name: Selecionar versão do Xcode
+        if: inputs.target == 'ios' && inputs.xcode_version != ''
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ inputs.xcode_version }}
+
+      - name: Java 17 (Android)
+        if: inputs.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Flutter
+        if: inputs.engine == 'flutter'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Godot 4.3
+        if: inputs.engine == 'godot'
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.3.0
+          use-dotnet: false
+
+      - name: CMake
+        if: inputs.engine == 'cmake'
+        run: cmake --version
+
+      - name: Xcode
+        if: inputs.engine == 'xcode' || (inputs.engine == 'godot' && inputs.target == 'ios')
+        run: xcodebuild -version
+
+      - name: Build
+        shell: bash
+        run: bash "$RUNNER_TEMP/universal-build.sh"
+
+      - name: Enviar saída do build
+        uses: actions/upload-artifact@v4
+        with:
+          name: universal-build-${{ inputs.target }}
+          path: build-output/**
+          if-no-files-found: error
+          retention-days: 14
+
+  cleanup:
+    # Remove a branch temporária criada pelo envio de .zip, mesmo se o build falhar.
+    name: Limpar branch de upload
+    needs: build
+    if: always() && startsWith(github.ref_name, 'buildbox/upload-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Apagar branch temporária
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/${BRANCH}" || echo "Branch já removida."
