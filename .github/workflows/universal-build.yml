@@ -82,9 +82,11 @@ jobs:
           fi
           rm -rf "$EXTRACT/__MACOSX"
           # Se o .zip tiver uma única pasta de topo (caso comum), usamos o conteúdo dela.
-          mapfile -t ENTRIES < <(find "$EXTRACT" -mindepth 1 -maxdepth 1 -print)
-          if (( ${#ENTRIES[@]} == 1 )) && [[ -d "${ENTRIES[0]}" ]]; then
-            SRC="${ENTRIES[0]}"
+          # Compatível com bash 3.2 (padrão do macOS): sem mapfile nem arrays.
+          COUNT="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+          FIRST="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 | head -n 1 || true)"
+          if [ "$COUNT" = "1" ] && [ -d "$FIRST" ]; then
+            SRC="$FIRST"
           else
             SRC="$EXTRACT"
           fi
