@@ -15,7 +15,7 @@ on:
         description: Motor do projeto
         required: true
         type: choice
-        options: [flutter, godot, cmake, xcode]
+        options: [flutter, godot, cmake, xcode, reactnative]
       build_config:
         description: Configuração de build
         required: true
@@ -44,7 +44,7 @@ permissions:
 jobs:
   build:
     name: ${{ inputs.engine }} → ${{ inputs.target }}
-    runs-on: ${{ inputs.runner != '' && inputs.runner || (inputs.target == 'ios' && 'macos-15') || (inputs.target == 'windows' && 'windows-latest') || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner != '' && inputs.runner || (inputs.target == 'ios' && 'macos-26') || (inputs.target == 'windows' && 'windows-latest') || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       ENGINE: ${{ inputs.engine }}
@@ -58,7 +58,7 @@ jobs:
       XCODE_SCHEME: ${{ vars.XCODE_SCHEME }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Guardar o adaptador de build
         # Copiado para fora da pasta do projeto, para que um projeto com pasta scripts/ não o sobrescreva.
@@ -94,6 +94,17 @@ jobs:
           rm -f "$SOURCE_ZIP"
           echo "Projeto extraído na raiz do workspace."
 
+      - name: Escolher o Xcode mais novo
+        if: inputs.target == 'ios' && inputs.xcode_version == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          NEWEST="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort | tail -n 1 || true)"
+          if [ -n "$NEWEST" ]; then
+            sudo xcode-select -s "$NEWEST/Contents/Developer"
+          fi
+          xcodebuild -version
+
       - name: Selecionar versão do Xcode
         if: inputs.target == 'ios' && inputs.xcode_version != ''
         uses: maxim-lobanov/setup-xcode@v1
@@ -106,6 +117,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Node.js (React Native)
+        if: inputs.engine == 'reactnative'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
 
       - name: Flutter
         if: inputs.engine == 'flutter'
@@ -128,6 +145,45 @@ jobs:
       - name: Xcode
         if: inputs.engine == 'xcode' || (inputs.engine == 'godot' && inputs.target == 'ios')
         run: xcodebuild -version
+
+      - name: Gerar android/ e ios/ do React Native (se faltarem)
+        if: inputs.engine == 'reactnative'
+        shell: bash
+        run: |
+          set -euo pipefail
+          WS="$GITHUB_WORKSPACE"
+          cd "$WS"
+          test -f package.json || { echo "package.json não encontrado."; exit 2; }
+          if [ -d android ] && [ -d ios ]; then
+            echo "android/ e ios/ já existem: nada a gerar."
+            exit 0
+          fi
+          NAME="$(node -p "require('./app.json').name")"
+          echo "Gerando android/ e ios/ do projeto $NAME com o template do React Native 0.76.9."
+          cd "$RUNNER_TEMP"
+          rm -rf "$NAME"
+          npx --yes @react-native-community/cli@latest init "$NAME" --version 0.76.9 --skip-install --skip-git-init
+          TPL="$RUNNER_TEMP/$NAME"
+          [ -d "$TPL/android" ] && [ -d "$TPL/ios" ] || { echo "Template sem android/ ou ios/."; exit 2; }
+          cd "$WS"
+          cp -R "$TPL/android" ./
+          cp -R "$TPL/ios" ./
+          for f in babel.config.js metro.config.js; do
+            if [ ! -f "$f" ] && [ -f "$TPL/$f" ]; then cp "$TPL/$f" ./; fi
+          done
+          TPL="$TPL" node -e '
+            const fs = require("fs");
+            const ours = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const tpl = JSON.parse(fs.readFileSync(process.env.TPL + "/package.json", "utf8"));
+            ours.dependencies = Object.assign({}, tpl.dependencies, ours.dependencies);
+            ours.devDependencies = Object.assign({}, tpl.devDependencies, ours.devDependencies);
+            ours.scripts = Object.assign({}, tpl.scripts, ours.scripts);
+            ours.engines = tpl.engines;
+            fs.writeFileSync("package.json", JSON.stringify(ours, null, 2) + "\n");
+          '
+          # O package.json mudou: o lock antigo não vale mais.
+          rm -f package-lock.json yarn.lock
+          echo "android/ e ios/ gerados."
 
       - name: Build
         shell: bash
