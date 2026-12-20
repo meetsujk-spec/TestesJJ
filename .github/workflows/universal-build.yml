@@ -120,7 +120,7 @@ jobs:
 
       - name: Node.js (React Native)
         if: inputs.engine == 'reactnative'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '20'
 
