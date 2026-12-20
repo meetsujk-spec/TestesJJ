@@ -63,9 +63,17 @@ xcode_build_ios() {
   esac
 
   if [[ -z "$scheme" ]]; then
+    # Prefere o scheme com o mesmo nome do projeto (ex.: SnakeGame.xcworkspace -> SnakeGame).
+    # Sem isso, pode sair uma biblioteca dos pods (ex.: boost) em vez do app.
+    local base
+    base="$(basename "$container")"
+    base="${base%.*}"
     scheme="$(xcodebuild -list "$kind" "$container" -json 2>/dev/null \
-      | python3 -c 'import json,sys; j=json.load(sys.stdin); print((j.get("project") or j.get("workspace"))["schemes"][0])' \
-      2>/dev/null || true)"
+      | python3 -c 'import json,sys
+name = sys.argv[1]
+j = json.load(sys.stdin)
+schemes = (j.get("project") or j.get("workspace"))["schemes"]
+print(name if name in schemes else schemes[0])' "$base" 2>/dev/null || true)"
   fi
   if [[ -z "$scheme" ]]; then
     echo "Nenhum scheme encontrado em ${container}. Defina XCODE_SCHEME nas variáveis do repositório."
