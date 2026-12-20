@@ -1,0 +1,88 @@
+# Universal BuildBox · executa um comando dentro do projeto (versão 0.7.0).
+name: Universal Command
+
+run-name: "Universal Command · ${{ inputs.command }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: Comando a executar na raiz do projeto
+        required: true
+        type: string
+      runner:
+        description: Máquina (vazio = Ubuntu)
+        required: false
+        default: ''
+        type: string
+      source_zip:
+        description: Caminho do .zip na branch (vazio = usar o repositório)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  command:
+    name: comando
+    runs-on: ${{ inputs.runner != '' && inputs.runner || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Extrair projeto enviado
+        if: inputs.source_zip != ''
+        shell: bash
+        env:
+          SOURCE_ZIP: ${{ inputs.source_zip }}
+        run: |
+          set -euo pipefail
+          test -f "$SOURCE_ZIP" || { echo "Arquivo $SOURCE_ZIP não encontrado na branch."; exit 1; }
+          EXTRACT="$RUNNER_TEMP/extract"
+          rm -rf "$EXTRACT" && mkdir -p "$EXTRACT"
+          if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$SOURCE_ZIP" -d "$EXTRACT"
+          else
+            7z x -y -o"$EXTRACT" "$SOURCE_ZIP" > /dev/null
+          fi
+          rm -rf "$EXTRACT/__MACOSX"
+          COUNT="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+          FIRST="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 | head -n 1 || true)"
+          if [ "$COUNT" = "1" ] && [ -d "$FIRST" ]; then
+            SRC="$FIRST"
+          else
+            SRC="$EXTRACT"
+          fi
+          cp -R "$SRC"/. .
+          rm -f "$SOURCE_ZIP"
+          echo "Projeto extraído na raiz do workspace."
+
+      - name: Executar comando
+        shell: bash
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          printf '$ %s\n' "$COMMAND"
+          set +e
+          bash -c "$COMMAND" 2>&1
+          code=$?
+          set -e
+          echo "__EXIT_CODE__=$code"
+          exit "$code"
+
+  cleanup:
+    name: Limpar branch de upload
+    needs: command
+    if: always() && startsWith(github.ref_name, 'buildbox/upload-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Apagar branch temporária
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/${BRANCH}" || echo "Branch já removida."
